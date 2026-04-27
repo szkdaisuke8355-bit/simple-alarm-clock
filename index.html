@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Alarm Clock</title>
+  <style>
+    :root {
+      --bg: #0f0f0f;
+      --surface: #1a1a1a;
+      --border: #2a2a2a;
+      --accent: #f59e0b;
+      --accent-dim: #b45309;
+      --text: #f1f1f1;
+      --muted: #888;
+      --danger: #ef4444;
+      --radius: 14px;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Courier New', Courier, monospace;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    #app {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 2.5rem 2rem;
+      width: min(360px, 90vw);
+      display: flex;
+      flex-direction: column;
+      gap: 1.75rem;
+      text-align: center;
+    }
+
+    #clock {
+      font-size: clamp(3rem, 12vw, 5rem);
+      color: var(--accent);
+      letter-spacing: 0.05em;
+      line-height: 1;
+    }
+
+    #alarm-section {
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+    }
+
+    label {
+      font-size: 0.75rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+    }
+
+    input[type="time"] {
+      width: 100%;
+      padding: 0.65rem 1rem;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      color: var(--text);
+      font-family: inherit;
+      font-size: 1.4rem;
+      text-align: center;
+      outline: none;
+      transition: border-color 0.2s;
+    }
+    input[type="time"]:focus { border-color: var(--accent); }
+
+    .btn-row {
+      display: flex;
+      gap: 0.5rem;
+    }
+
+    button {
+      flex: 1;
+      padding: 0.65rem 1rem;
+      border: none;
+      border-radius: 8px;
+      font-family: inherit;
+      font-size: 0.9rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: filter 0.15s;
+    }
+    button:hover { filter: brightness(1.15); }
+    button:active { filter: brightness(0.9); }
+
+    #set-btn {
+      background: var(--accent);
+      color: #000;
+    }
+
+    #clear-btn {
+      background: var(--border);
+      color: var(--muted);
+    }
+    #clear-btn.hidden { display: none; }
+
+    #status {
+      font-size: 0.85rem;
+      color: var(--muted);
+      min-height: 1.2em;
+    }
+    #status.active { color: var(--accent); }
+
+    /* Alarm overlay */
+    #overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(239, 68, 68, 0.15);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 1.5rem;
+      animation: pulse 0.8s ease-in-out infinite alternate;
+    }
+    #overlay.hidden { display: none; }
+
+    @keyframes pulse {
+      from { background: rgba(239, 68, 68, 0.1); }
+      to   { background: rgba(239, 68, 68, 0.35); }
+    }
+
+    #overlay-label {
+      font-size: clamp(2.5rem, 12vw, 4rem);
+      color: var(--danger);
+      letter-spacing: 0.05em;
+    }
+
+    #dismiss-btn {
+      background: var(--danger);
+      color: #fff;
+      font-size: 1rem;
+      padding: 0.75rem 2.5rem;
+      flex: 0;
+      border-radius: 999px;
+    }
+  </style>
+</head>
+<body>
+
+<div id="app">
+  <div id="clock">00:00:00</div>
+
+  <div id="alarm-section">
+    <label for="alarm-time">アラーム時刻</label>
+    <input type="time" id="alarm-time" />
+    <div class="btn-row">
+      <button id="set-btn">セット</button>
+      <button id="clear-btn" class="hidden">クリア</button>
+    </div>
+  </div>
+
+  <div id="status">アラームは設定されていません</div>
+</div>
+
+<div id="overlay" class="hidden">
+  <div id="overlay-label">ALARM!</div>
+  <button id="dismiss-btn">止める</button>
+</div>
+
+<script>
+  const clockEl    = document.getElementById('clock');
+  const timeInput  = document.getElementById('alarm-time');
+  const setBtn     = document.getElementById('set-btn');
+  const clearBtn   = document.getElementById('clear-btn');
+  const statusEl   = document.getElementById('status');
+  const overlay    = document.getElementById('overlay');
+  const dismissBtn = document.getElementById('dismiss-btn');
+
+  let alarmTime   = null;
+  let alarmFired  = false;
+  let audioCtx    = null;
+  let beepTimer   = null;
+
+  function initAudio() {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  }
+
+  function beep() {
+    if (!audioCtx) return;
+    const osc  = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.type = 'sine';
+    osc.frequency.value = 880;
+    gain.gain.setValueAtTime(0.5, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.6);
+    osc.start();
+    osc.stop(audioCtx.currentTime + 0.6);
+  }
+
+  function triggerAlarm() {
+    alarmFired = true;
+    overlay.classList.remove('hidden');
+    beep();
+    beepTimer = setInterval(beep, 1200);
+  }
+
+  function dismissAlarm() {
+    clearInterval(beepTimer);
+    beepTimer = null;
+    overlay.classList.add('hidden');
+    alarmTime  = null;
+    alarmFired = false;
+    timeInput.value = '';
+    clearBtn.classList.add('hidden');
+    statusEl.textContent = 'アラームは設定されていません';
+    statusEl.classList.remove('active');
+  }
+
+  function tick() {
+    const now = new Date();
+    const hh  = String(now.getHours()).padStart(2, '0');
+    const mm  = String(now.getMinutes()).padStart(2, '0');
+    const ss  = String(now.getSeconds()).padStart(2, '0');
+    clockEl.textContent = `${hh}:${mm}:${ss}`;
+
+    if (alarmTime && !alarmFired && `${hh}:${mm}` === alarmTime && ss === '00') {
+      triggerAlarm();
+    }
+  }
+
+  setBtn.addEventListener('click', () => {
+    const val = timeInput.value;
+    if (!val) return;
+    initAudio();
+    alarmTime  = val;
+    alarmFired = false;
+    clearBtn.classList.remove('hidden');
+    statusEl.textContent = `アラーム: ${val}`;
+    statusEl.classList.add('active');
+  });
+
+  clearBtn.addEventListener('click', dismissAlarm);
+  dismissBtn.addEventListener('click', dismissAlarm);
+
+  setInterval(tick, 1000);
+  tick();
+</script>
+</body>
+</html>
